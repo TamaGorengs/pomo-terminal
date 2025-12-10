@@ -21,13 +21,14 @@ from rich.table import Table
 from rich.text import Text
 from rich.align import Align
 
-# Constants
-WORK_DURATION = 25 * 60  # 25 minutes
-SHORT_BREAK_DURATION = 5 * 60  # 5 minutes
-LONG_BREAK_DURATION = 15 * 60  # 15 minutes
-POMODOROS_UNTIL_LONG_BREAK = 4
+# Default Constants
+DEFAULT_WORK_DURATION = 25  # minutes
+DEFAULT_SHORT_BREAK_DURATION = 5  # minutes
+DEFAULT_LONG_BREAK_DURATION = 15  # minutes
+DEFAULT_POMODOROS_UNTIL_LONG_BREAK = 4
 
 HISTORY_FILE = Path.home() / ".pomo_history.json"
+CONFIG_FILE = Path.home() / ".pomo_config.json"
 
 
 class SessionType:
@@ -42,8 +43,9 @@ class PomodoroTimer:
 
     def __init__(self):
         self.console = Console()
+        self.config = self.load_config()
         self.session_type = SessionType.WORK
-        self.time_remaining = WORK_DURATION
+        self.time_remaining = self.get_session_duration()
         self.is_running = False
         self.is_paused = False
         self.completed_pomodoros = 0
@@ -51,7 +53,37 @@ class PomodoroTimer:
         self.pause_time = None
         self.history = self.load_history()
         self.current_session_start = None
-        self.view_mode = "timer"  # "timer" or "stats"
+        self.view_mode = "timer"  # "timer", "stats", or "settings"
+        self.settings_selection = 0  # For settings navigation
+        self.show_completion_flash = False  # Visual notification
+        self.flash_start_time = None
+
+    def load_config(self) -> Dict:
+        """Load configuration from file"""
+        if CONFIG_FILE.exists():
+            try:
+                with open(CONFIG_FILE, 'r') as f:
+                    return json.load(f)
+            except (json.JSONDecodeError, IOError):
+                return self.create_default_config()
+        return self.create_default_config()
+
+    def create_default_config(self) -> Dict:
+        """Create default configuration"""
+        return {
+            "work_duration": DEFAULT_WORK_DURATION,
+            "short_break_duration": DEFAULT_SHORT_BREAK_DURATION,
+            "long_break_duration": DEFAULT_LONG_BREAK_DURATION,
+            "pomodoros_until_long_break": DEFAULT_POMODOROS_UNTIL_LONG_BREAK
+        }
+
+    def save_config(self):
+        """Save configuration to file"""
+        try:
+            with open(CONFIG_FILE, 'w') as f:
+                json.dump(self.config, f, indent=2)
+        except IOError as e:
+            self.console.print(f"[red]Error saving config: {e}[/red]")
 
     def load_history(self) -> Dict:
         """Load session history from file"""
@@ -194,11 +226,11 @@ class PomodoroTimer:
     def get_session_duration(self) -> int:
         """Get duration for current session type"""
         if self.session_type == SessionType.WORK:
-            return WORK_DURATION
+            return self.config["work_duration"] * 60
         elif self.session_type == SessionType.SHORT_BREAK:
-            return SHORT_BREAK_DURATION
+            return self.config["short_break_duration"] * 60
         else:
-            return LONG_BREAK_DURATION
+            return self.config["long_break_duration"] * 60
 
     def start(self):
         """Start or resume the timer"""
@@ -241,7 +273,7 @@ class PomodoroTimer:
         """Move to next session"""
         if self.session_type == SessionType.WORK:
             self.completed_pomodoros += 1
-            if self.completed_pomodoros % POMODOROS_UNTIL_LONG_BREAK == 0:
+            if self.completed_pomodoros % self.config["pomodoros_until_long_break"] == 0:
                 self.session_type = SessionType.LONG_BREAK
             else:
                 self.session_type = SessionType.SHORT_BREAK
@@ -265,8 +297,14 @@ class PomodoroTimer:
                 if self.session_type == SessionType.WORK:
                     self.record_session(self.session_type, self.get_session_duration(), completed=True)
                 
-                # Play bell sound
-                print("\a")  # Terminal bell
+                # Play bell sounds (multiple beeps for better notice)
+                for _ in range(3):
+                    print("\a", end="", flush=True)  # Terminal bell
+                    time.sleep(0.2)
+                
+                # Visual notification flag
+                self.show_completion_flash = True
+                self.flash_start_time = time.time()
                 
                 # Auto-advance to next session
                 self.next_session()
@@ -312,12 +350,29 @@ class PomodoroTimer:
         controls.append(" Skip  ", style="white")
         controls.append("V", style="bold white on blue")
         controls.append(" Stats  ", style="white")
+        controls.append("C", style="bold white on blue")
+        controls.append(" Settings  ", style="white")
         controls.append("Q", style="bold white on blue")
         controls.append(" Quit", style="white")
         
         # Combine everything
         content = Text()
-        content.append(f"\n{session_name} - {status}\n\n", style=f"bold {color}")
+        
+        # Check if we should show completion flash
+        if self.show_completion_flash and self.flash_start_time:
+            # Show flash for 3 seconds
+            if time.time() - self.flash_start_time < 3:
+                # Flashing completion message
+                flash_color = "yellow" if int(time.time() * 4) % 2 == 0 else "green"
+                content.append(f"\n\n🎉 SESSION COMPLETE! 🎉\n\n", style=f"bold {flash_color} blink")
+                content.append(f"Starting {self.get_session_name()}...\n\n", style=f"bold {color}")
+            else:
+                # Clear flash after 3 seconds
+                self.show_completion_flash = False
+                content.append(f"\n{session_name} - {status}\n\n", style=f"bold {color}")
+        else:
+            content.append(f"\n{session_name} - {status}\n\n", style=f"bold {color}")
+        
         content.append(ascii_time, style=f"bold {color}")
         content.append("\n")
         
@@ -387,14 +442,98 @@ class PomodoroTimer:
             padding=(1, 2)
         )
 
+    def create_settings_display(self) -> Layout:
+        """Create the settings configuration display"""
+        settings = [
+            ("Work Duration", "work_duration", "minutes"),
+            ("Short Break Duration", "short_break_duration", "minutes"),
+            ("Long Break Duration", "long_break_duration", "minutes"),
+            ("Pomodoros Until Long Break", "pomodoros_until_long_break", "sessions")
+        ]
+        
+        # Create settings table
+        table = Table(show_header=True, header_style="bold yellow")
+        table.add_column("Setting", style="cyan", width=30)
+        table.add_column("Value", justify="center", style="green", width=20)
+        table.add_column("Unit", style="white", width=10)
+        
+        for idx, (name, key, unit) in enumerate(settings):
+            value = str(self.config[key])
+            
+            # Highlight selected row
+            if idx == self.settings_selection:
+                name_style = "bold black on yellow"
+                value_style = "bold black on green"
+                unit_style = "bold black on white"
+                table.add_row(
+                    Text(f"► {name}", style=name_style),
+                    Text(value, style=value_style),
+                    Text(unit, style=unit_style)
+                )
+            else:
+                table.add_row(name, value, unit)
+        
+        # Instructions
+        instructions = Text("\n\n", style="white")
+        instructions.append("W/S", style="bold white on blue")
+        instructions.append(" Navigate  ", style="white")
+        instructions.append("A/D", style="bold white on blue")
+        instructions.append(" Adjust  ", style="white")
+        instructions.append("ENTER", style="bold white on green")
+        instructions.append(" Save  ", style="white")
+        instructions.append("ESC", style="bold white on red")
+        instructions.append(" Cancel", style="white")
+        
+        info = Text("\nUse WASD keys to navigate and adjust values.\n", style="dim white")
+        info.append("Changes are saved when you press ENTER.", style="dim yellow")
+        
+        layout = Layout()
+        layout.split_column(
+            Layout(Align.center(Text("\n")), size=1),
+            Layout(Align.center(table), size=12),
+            Layout(Align.center(instructions), size=3),
+            Layout(Align.center(info), size=3),
+        )
+        
+        return Panel(
+            layout,
+            title="[bold yellow]⚙️  SETTINGS ⚙️[/bold yellow]",
+            border_style="yellow",
+            padding=(1, 2)
+        )
+
     def get_display(self) -> Layout:
         """Get current display based on view mode"""
         if self.view_mode == "stats":
             return self.create_stats_display()
+        elif self.view_mode == "settings":
+            return self.create_settings_display()
         return self.create_timer_display()
 
     def handle_input(self, key: str):
         """Handle keyboard input"""
+        # Settings mode navigation
+        if self.view_mode == "settings":
+            if key in ['w', 'W']:
+                self.settings_selection = max(0, self.settings_selection - 1)
+            elif key in ['s', 'S']:
+                self.settings_selection = min(3, self.settings_selection + 1)
+            elif key in ['a', 'A']:  # Decrease
+                self.adjust_setting(-1)
+            elif key in ['d', 'D']:  # Increase
+                self.adjust_setting(1)
+            elif key == '\n' or key == '\r':  # Enter - save and exit
+                self.save_config()
+                self.view_mode = "timer"
+                # Reset timer with new duration if not running
+                if not self.is_running:
+                    self.time_remaining = self.get_session_duration()
+            elif key == '\x1b':  # ESC - cancel
+                self.config = self.load_config()  # Reload config
+                self.view_mode = "timer"
+            return True
+        
+        # Normal mode controls
         key = key.lower()
         
         if key == ' ':
@@ -408,12 +547,42 @@ class PomodoroTimer:
             self.skip()
         elif key == 'v':
             self.view_mode = "stats" if self.view_mode == "timer" else "timer"
+        elif key == 'c':
+            self.view_mode = "settings"
+            self.settings_selection = 0
         elif key == 'q':
             return False
         elif key == '\x1b':  # ESC key
             self.view_mode = "timer"
         
         return True
+
+    def adjust_setting(self, delta: int):
+        """Adjust the currently selected setting"""
+        settings_keys = [
+            "work_duration",
+            "short_break_duration",
+            "long_break_duration",
+            "pomodoros_until_long_break"
+        ]
+        
+        key = settings_keys[self.settings_selection]
+        current_value = self.config[key]
+        
+        # Different increment amounts for different settings
+        if key == "pomodoros_until_long_break":
+            increment = 1
+            min_val = 1
+            max_val = 10
+        else:
+            increment = 5 if key == "work_duration" else 1
+            min_val = 1
+            max_val = 120 if key == "work_duration" else 60
+        
+        new_value = current_value + (delta * increment)
+        new_value = max(min_val, min(max_val, new_value))
+        
+        self.config[key] = new_value
 
     def run(self):
         """Main run loop"""

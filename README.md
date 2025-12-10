@@ -60,15 +60,42 @@ python pomo.py
 | `R` | Reset current session |
 | `S` | Skip to next session |
 | `V` | View productivity statistics |
-| `ESC` | Return to timer from stats view |
+| `C` | Open settings (adjust timer durations) |
+| `ESC` | Return to timer from stats/settings view |
 | `Q` | Quit application |
 
-## ⚙️ Default Settings
+## ⚙️ Customization
 
-- **Work Session:** 25 minutes
-- **Short Break:** 5 minutes
-- **Long Break:** 15 minutes
-- **Long Break Interval:** Every 4 pomodoros
+### Interactive Settings (Recommended)
+
+Press `C` while the timer is running to open the interactive settings screen where you can:
+- Adjust work session duration (1-120 minutes)
+- Adjust short break duration (1-60 minutes)  
+- Adjust long break duration (1-60 minutes)
+- Change how many pomodoros before a long break (1-10)
+
+**Controls in Settings:**
+- `W/S` - Navigate up/down
+- `A/D` - Decrease/Increase values
+- `ENTER` - Save changes
+- `ESC` - Cancel
+
+Settings are automatically saved to `~/.pomo_config.json` and persist across sessions.
+
+### Manual Configuration
+
+Alternatively, you can edit the config file directly:
+```bash
+nano ~/.pomo_config.json
+```
+
+Or edit the default constants in `pomo.py`:
+```python
+DEFAULT_WORK_DURATION = 25  # minutes
+DEFAULT_SHORT_BREAK_DURATION = 5  # minutes
+DEFAULT_LONG_BREAK_DURATION = 15  # minutes
+DEFAULT_POMODOROS_UNTIL_LONG_BREAK = 4
+```
 
 ## 📊 Statistics Tracking
 
